@@ -1,0 +1,8 @@
+name: reminder
+version: "0.1.0"
+description: "Schedule reminders that fire a normal agent turn inside the chat where they were created. At fire time the plugin injects a trigger message into the originating session (gateway sessions via runner._handle_message, CLI chats via ctx.inject_message), so the turn inherits full conversation context and the assistant reply lands in the same session. Symmetric to cron's scheduling/persistence/locks/grace machinery, but embeds into an existing session instead of running in an isolated one. Delivers a model-facing `reminder` tool (create/list/update/pause/resume/run/remove) with prompt-injection scanning and recursion protection."
+author: "NousResearch (Hermes plugin)"
+provides_tools:
+  - reminder
+provides_hooks:
+  - pre_tool_call

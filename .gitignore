@@ -1,0 +1,10 @@
+# Python bytecode caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Local dev backups (git history replaces these)
+*.bak
+
+# OS noise
+.DS_Store
