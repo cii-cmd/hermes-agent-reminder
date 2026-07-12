@@ -97,26 +97,6 @@ plugin defect. **Gateway sessions are the reliable primary use case.**
   fields; a `target` instead).
 - cron upgrades are invisible to it; a `reminder` bug cannot pollute cron.
 
-## Zero core changes
-
-This plugin modifies **no hermes core files**. Everything is implemented by
-consuming stable hermes API contracts:
-
-- `runner._handle_message` / `runner._gateway_loop` / `gateway.run._gateway_runner_ref()`
-- `ctx.inject_message`, `ctx.register_tool`, `ctx.register_hook`
-- `agent.async_utils.safe_schedule_threadsafe`
-- `cron.jobs.parse_schedule` / `cron.jobs.compute_next_run`
-- `gateway.session_context.get_session_env`
-- `gateway.session.SessionSource` / `gateway.platforms.base.MessageEvent`
-- `pre_tool_call` hook + `contextvars.copy_context` cross-thread semantics
-- `hermes_constants.get_hermes_home`, `hermes_time.now`, `utils.atomic_replace`,
-  `tools.threat_patterns.INVISIBLE_CHARS`
-
-These are APIs hermes itself reuses across features (send_message tool, CLI→gateway
-handoff, voice channel, ACP adapter), so they are far more stable than their
-leading-underscore names suggest. If a contract changes on upgrade, only this
-plugin needs adapting.
-
 ## Files
 
 | File | Role |
@@ -127,5 +107,3 @@ plugin needs adapting.
 | `_deliver.py` | Delivery backends (gateway / CLI) + recursion-guard ContextVar + `pre_tool_call` hook. |
 | `_scan.py` | Strict prompt-injection scanner (create + fire time). |
 | `_tools.py` | Model-facing `reminder` tool (schema, check_fn, action handlers). |
-
-Tests: `tests/plugins/test_reminder_plugin.py`.
