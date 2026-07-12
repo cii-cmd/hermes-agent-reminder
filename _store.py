@@ -144,6 +144,30 @@ def _secure_dir(path: Path) -> None:
 # Cross-process + in-process lock for load→modify→save critical sections.
 # ---------------------------------------------------------------------------
 
+# Low-level fcntl/msvcrt advisory-lock primitives. Both _reminders_lock (here)
+# and _ticker._tick_lock build on these so the platform branch lives in one
+# place. Callers catch OSError/IOError to choose their own degradation policy.
+def _advisory_lock(fd, *, blocking: bool) -> None:
+    """Acquire an exclusive advisory lock on the open file ``fd``.
+
+    ``blocking`` selects flock ``LOCK_EX`` (blocks until free) vs
+    ``LOCK_EX | LOCK_NB`` (raises on contention); on Windows it selects
+    ``msvcrt.locking`` ``LK_LOCK`` vs ``LK_NBLCK``.
+    """
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB))
+    elif msvcrt is not None:
+        msvcrt.locking(fd.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+
+
+def _advisory_unlock(fd) -> None:
+    """Release the advisory lock on the open file ``fd``."""
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    elif msvcrt is not None:
+        msvcrt.locking(fd.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 _reminders_file_lock = threading.RLock()
 _lock_state = threading.local()
 
@@ -179,10 +203,7 @@ def _reminders_lock():
                 ensure_dirs()
                 lock_fd = open(_jobs_lock_file(), "a+", encoding="utf-8")
                 lock_fd.seek(0)
-                if fcntl is not None:
-                    fcntl.flock(lock_fd, fcntl.LOCK_EX)
-                elif msvcrt is not None:
-                    getattr(msvcrt, "locking")(lock_fd.fileno(), getattr(msvcrt, "LK_LOCK"), 1)
+                _advisory_lock(lock_fd, blocking=True)
             except (OSError, IOError) as e:
                 logger.warning(
                     "reminders.json cross-process lock unavailable (%s); "
@@ -193,10 +214,7 @@ def _reminders_lock():
             finally:
                 if lock_fd is not None:
                     try:
-                        if fcntl is not None:
-                            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                        elif msvcrt is not None:
-                            getattr(msvcrt, "locking")(lock_fd.fileno(), getattr(msvcrt, "LK_UNLCK"), 1)
+                        _advisory_unlock(lock_fd)
                     except (OSError, IOError):
                         pass
                     finally:
@@ -210,8 +228,8 @@ def _reminders_lock():
 # ---------------------------------------------------------------------------
 
 def _save_reminders_unlocked(jobs: List[Dict[str, Any]]) -> None:
-    """Save all reminders. Caller must hold ``_reminders_lock()``."""
-    ensure_dirs()
+    """Save all reminders. Caller must hold ``_reminders_lock()`` (which
+    already ran ``ensure_dirs()``, so the directory is guaranteed present)."""
     fd, tmp_path = tempfile.mkstemp(dir=str(_jobs_file().parent), suffix=".tmp", prefix=".reminders_")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

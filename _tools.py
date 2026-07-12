@@ -27,6 +27,7 @@ from ._store import (
     create_reminder,
     get_reminder,
     list_reminders,
+    load_reminders,
     mark_reminder_run,
     pause_reminder,
     remove_reminder,
@@ -239,7 +240,7 @@ def _action_create(args: Dict[str, Any]) -> str:
     # CLI L1 protection (decision D6): cap total reminders when not a gateway
     # session. Gateway sessions get the runtime contextvar guard instead.
     if target.get("kind") != "gateway":
-        if len(list_reminders()) >= MAX_PENDING:
+        if len(load_reminders()) >= MAX_PENDING:
             return _tool_error(
                 f"Maximum of {MAX_PENDING} reminders reached (CLI limit). "
                 f"Remove some before creating more."
@@ -277,12 +278,10 @@ def _action_update(rid: str, args: Dict[str, Any]) -> str:
         if scan_err:
             return _tool_error(scan_err)
         updates["message"] = message
-    if args.get("schedule") is not None:
-        updates["schedule"] = args["schedule"]
-    if args.get("name") is not None:
-        updates["name"] = args["name"]
-    if args.get("repeat") is not None:
-        updates["repeat"] = args["repeat"]
+    for key in ("schedule", "name", "repeat"):
+        value = args.get(key)
+        if value is not None:
+            updates[key] = value
     if not updates:
         return _tool_error("No updates provided.")
     updated = update_reminder(rid, updates)

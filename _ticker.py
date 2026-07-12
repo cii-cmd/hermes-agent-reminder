@@ -23,6 +23,7 @@ collections are disjoint).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -31,6 +32,8 @@ from typing import Optional
 from . import _deliver
 from ._deliver import deliver_reminder, get_gateway_handle
 from ._store import (
+    _advisory_lock,
+    _advisory_unlock,
     advance_next_run,
     ensure_dirs,
     get_due_reminders,
@@ -38,15 +41,6 @@ from ._store import (
     record_ticker_heartbeat,
     tick_lock_file,
 )
-
-try:
-    import fcntl  # type: ignore
-except ImportError:  # Windows
-    fcntl = None  # type: ignore
-try:
-    import msvcrt  # type: ignore
-except ImportError:
-    msvcrt = None  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -70,27 +64,40 @@ def _process_owns(kind: str, gateway_proc: bool) -> bool:
     return not gateway_proc  # CLI / unknown → CLI process
 
 
-def _tick_once() -> None:
-    # Non-blocking tick lock — if another instance holds it, skip this round.
-    ensure_dirs()
-    lock_fd = None
-    try:
-        lock_fd = open(tick_lock_file(), "w", encoding="utf-8")
-        if fcntl is not None:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        elif msvcrt is not None:
-            msvcrt.locking(lock_fd.fileno(), msvcrt.LK_NBLCK, 1)
-    except (OSError, IOError):
-        logger.debug("Reminder tick skipped — another instance holds the lock")
-        if lock_fd is not None:
-            try:
-                lock_fd.close()
-            except OSError:
-                pass
-        return
+@contextlib.contextmanager
+def _tick_lock():
+    """Non-blocking cross-process lock for a single tick iteration.
 
+    Yields True when acquired; False (after logging) when another instance
+    holds the lock, so the caller can skip the round. The fd is always closed
+    on exit; the unlock is skipped when nothing was acquired.
+    """
+    ensure_dirs()
+    fd = open(tick_lock_file(), "w", encoding="utf-8")
+    acquired = False
     try:
-        gateway_proc = get_gateway_handle()[0] is not None
+        try:
+            _advisory_lock(fd, blocking=False)
+            acquired = True
+        except (OSError, IOError):
+            logger.debug("Reminder tick skipped — another instance holds the lock")
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                _advisory_unlock(fd)
+            except (OSError, IOError):
+                pass
+        fd.close()
+
+
+def _tick_once(gateway_proc: bool) -> None:
+    # Non-blocking tick lock — if another instance holds it, skip this round.
+    # gateway_proc is resolved once by the caller (_ticker_loop) and passed in
+    # rather than re-dereferencing the runner weakref on every tick.
+    with _tick_lock() as acquired:
+        if not acquired:
+            return
         due = get_due_reminders()
         for job in due:
             kind = (job.get("target") or {}).get("kind")
@@ -108,19 +115,6 @@ def _tick_once() -> None:
             except Exception as exc:
                 logger.error("Reminder %s delivery raised: %s", rid, exc, exc_info=True)
                 mark_reminder_run(rid, success=False, error=f"delivery raised: {exc}")
-    finally:
-        try:
-            if fcntl is not None:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            elif msvcrt is not None:
-                msvcrt.locking(lock_fd.fileno(), msvcrt.LK_UNLCK, 1)
-        except (OSError, IOError):
-            pass
-        finally:
-            try:
-                lock_fd.close()
-            except OSError:
-                pass
 
 
 def _ticker_loop(stop_event: threading.Event, interval: float) -> None:
@@ -139,7 +133,7 @@ def _ticker_loop(stop_event: threading.Event, interval: float) -> None:
                 logger.info("Reminder ticker: gateway runner gone, exiting")
                 stop_event.set()
                 break
-            _tick_once()
+            _tick_once(runner is not None)
             ok = True
         except BaseException as exc:
             # Catch BaseException so SystemExit/KeyboardInterrupt during a tick

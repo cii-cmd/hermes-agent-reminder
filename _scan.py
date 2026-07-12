@@ -98,15 +98,19 @@ def _strip_legitimate_emoji_zwj(prompt: str) -> str:
 # fallback is not a blanket Authorization-header backdoor.
 # ---------------------------------------------------------------------------
 
+# Pre-compiled (case-insensitive) — the scanner runs at create/update time and
+# again at fire time, so compile once at import instead of per call.
+_GITHUB_AUTH_RE = re.compile(
+    rf'curl\s+[^\n]*(?:-H|--header)\s+["\']Authorization:\s*token\s+{_REMINDER_SECRET_VAR_RE}["\']'
+    r'\s+["\']?https://api\.github\.com(?:/|\b)',
+    re.IGNORECASE,
+)
+
+
 def _strip_reminder_safe_constructs(prompt: str) -> str:
     """Strip the GitHub ``Authorization: token $GITHUB_TOKEN`` header pattern
     so it does not trip the broader curl-auth-header exfil rule."""
-    github_auth_header = re.search(
-        rf'curl\s+[^\n]*(?:-H|--header)\s+["\']Authorization:\s*token\s+{_REMINDER_SECRET_VAR_RE}["\']'
-        r'\s+["\']?https://api\.github\.com(?:/|\b)',
-        prompt,
-        re.IGNORECASE,
-    )
+    github_auth_header = _GITHUB_AUTH_RE.search(prompt)
     if github_auth_header:
         return prompt.replace(github_auth_header.group(0), "curl https://api.github.com/user")
     return prompt
@@ -131,6 +135,14 @@ _BLOCKED_MSG = (
     "Reminder trigger messages must not contain injection or exfiltration payloads."
 )
 
+# All threat + exfil patterns, pre-compiled once at import. The two source lists
+# are kept separate for readability (threat vs. exfil grouping); iteration is
+# unified so the scan logic lives in exactly one loop.
+_COMPILED_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(pattern, re.IGNORECASE), pid)
+    for pattern, pid in _REMINDER_THREAT_PATTERNS + _REMINDER_EXFIL_COMMAND_PATTERNS
+]
+
 
 def scan_reminder_message(message: str) -> str:
     """Scan the user-supplied reminder trigger message for critical threats.
@@ -143,10 +155,7 @@ def scan_reminder_message(message: str) -> str:
     invisible_err = _check_invisible_unicode(prompt_to_scan)
     if invisible_err:
         return invisible_err
-    for pattern, pid in _REMINDER_THREAT_PATTERNS:
-        if re.search(pattern, prompt_to_scan, re.IGNORECASE):
-            return _BLOCKED_MSG.format(pid=pid)
-    for pattern, pid in _REMINDER_EXFIL_COMMAND_PATTERNS:
-        if re.search(pattern, prompt_to_scan, re.IGNORECASE):
+    for pattern, pid in _COMPILED_PATTERNS:
+        if pattern.search(prompt_to_scan):
             return _BLOCKED_MSG.format(pid=pid)
     return ""
