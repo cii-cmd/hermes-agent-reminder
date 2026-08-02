@@ -13,7 +13,35 @@ chat context, prefix cache cold) and only their final output is injected as a
 morning and suggest improvements"* — work that must happen *inside* an
 existing session.
 
-See `openspec/changes/add-reminder/` for the full proposal, design, and specs.
+## Installation
+
+Requires Hermes. Plugin name is `reminder` (from `plugin.yaml`).
+
+**CLI:**
+
+```bash
+hermes plugins install https://github.com/cii-cmd/hermes-agent-reminder.git
+hermes plugins enable reminder   # only if you skipped the install prompt
+hermes gateway restart
+```
+
+**Manual** (if the CLI can't clone):
+
+```bash
+git clone https://github.com/cii-cmd/hermes-agent-reminder.git \
+  ~/.hermes/plugins/reminder
+hermes plugins enable reminder
+hermes gateway restart
+```
+
+Without the CLI at all, add `reminder` under `plugins.enabled` in
+`$HERMES_HOME/config.yaml`, then restart Hermes:
+
+```yaml
+plugins:
+  enabled:
+    - reminder
+```
 
 ## How it works
 

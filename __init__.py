@@ -8,8 +8,6 @@ the chat where they were created.
   injected turn (gateway runtime guard; CLI degrades to scan + MAX_PENDING);
 * a daemon ticker thread that detects due reminders and injects their trigger
   message into the originating session.
-
-See proposal/design/specs under ``openspec/changes/add-reminder/``.
 """
 
 from __future__ import annotations
